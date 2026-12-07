@@ -82,10 +82,10 @@ func TestBasic(t *testing.T) {
 			err: false,
 		},
 		{
-			name: "unexpected character",
-			src:  "#",
+			name:   "unexpected character",
+			src:    "#",
 			expect: nil,
-			err:  true,
+			err:    true,
 		},
 	}
 
@@ -124,10 +124,10 @@ func TestBasic(t *testing.T) {
 
 func TestRest(t *testing.T) {
 	tests := []struct {
-		name   string
-		src    string
-		expect []token.Token
-		err    bool
+		name       string
+		src        string
+		expect     []token.Token
+		err        bool
 		incomplete bool
 	}{
 		{
@@ -135,7 +135,7 @@ func TestRest(t *testing.T) {
 			src:  `"mo\"le\n"`,
 			expect: []token.Token{
 				{Kind: token.STRING, Text: `mo"le
-`, Pos: posAt(`"mo\"le\n"`, 1)},
+`, Pos: posAt(`"mo\"le\n"`, 0)},
 				{Kind: token.EOF, Text: "", Pos: posAt(`"mo\"le\n"`, 10)},
 			},
 			err: false,
@@ -150,16 +150,16 @@ func TestRest(t *testing.T) {
 			err: false,
 		},
 		{
-			name: "unclosed comment",
-			src:  `(* open`,
+			name:   "unclosed comment",
+			src:    `(* open`,
 			expect: nil,
-			err:  true,
+			err:    true,
 		},
 		{
-			name: "unclosed string",
-			src:  `"abc`,
+			name:   "unclosed string",
+			src:    `"abc`,
 			expect: nil,
-			err:  true,
+			err:    true,
 		},
 		{
 			name: "tilde prefix int",
@@ -236,6 +236,38 @@ func TestRest(t *testing.T) {
 				}
 				if tok.Pos.Line != want.Pos.Line || tok.Pos.Col != want.Pos.Col || tok.Pos.Offset != want.Pos.Offset {
 					t.Errorf("token[%d].Pos = %+v, want %+v", i, tok.Pos, want.Pos)
+				}
+			}
+		})
+	}
+}
+
+func TestFixes(t *testing.T) {
+	tests := []struct {
+		src   string
+		kinds []token.Kind
+		texts []string
+	}{
+		// Code after a comment on the same line is not skipped.
+		{"(* c (* n *) c *) 5;", []token.Kind{token.INT, token.SYMBOL, token.EOF}, []string{"5", ";", ""}},
+		// A ( inside a comment does not open a nested comment.
+		{"(* f (x) *) 1", []token.Kind{token.INT, token.EOF}, []string{"1", ""}},
+		{"fn (a, _) => a", []token.Kind{token.KEYWORD, token.SYMBOL, token.IDENT, token.SYMBOL, token.SYMBOL, token.SYMBOL, token.SYMBOL, token.IDENT, token.EOF}, []string{"fn", "(", "a", ",", "_", ")", "=>", "a", ""}},
+		{"A1 x_1'\r\n", []token.Kind{token.CON, token.IDENT, token.EOF}, []string{"A1", "x_1'", ""}},
+		{"List.filter Int.toString", []token.Kind{token.LONGID, token.LONGID, token.EOF}, []string{"List.filter", "Int.toString", ""}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.src, func(t *testing.T) {
+			toks, err := Tokenize(tc.src)
+			if err != nil {
+				t.Fatalf("Tokenize(%q): %v", tc.src, err)
+			}
+			if len(toks) != len(tc.kinds) {
+				t.Fatalf("got %d tokens %v, want %d", len(toks), toks, len(tc.kinds))
+			}
+			for i, tok := range toks {
+				if tok.Kind != tc.kinds[i] || tok.Text != tc.texts[i] {
+					t.Errorf("token %d = %v %q, want %v %q", i, tok.Kind, tok.Text, tc.kinds[i], tc.texts[i])
 				}
 			}
 		})

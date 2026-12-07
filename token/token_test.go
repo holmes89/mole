@@ -4,9 +4,9 @@ import "testing"
 
 func TestKeywords(t *testing.T) {
 	tests := []struct {
-		name  string
-		word  string
-		want  bool
+		name string
+		word string
+		want bool
 	}{
 		{"andalso is keyword", "andalso", true},
 		{"foo is not keyword", "foo", false},
@@ -27,8 +27,8 @@ func TestKeywords(t *testing.T) {
 
 func TestKindString(t *testing.T) {
 	tests := []struct {
-		kind  Kind
-		want  string
+		kind Kind
+		want string
 	}{
 		{INT, "INT"},
 		{SYMBOL, "SYMBOL"},

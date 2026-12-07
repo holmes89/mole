@@ -7,6 +7,8 @@ import (
 	"github.com/holmes89/mole/token"
 )
 
+// Error is a lexing error. Incomplete is true when more input could finish
+// the token: an unclosed string or comment.
 type Error struct {
 	Pos        token.Pos
 	Msg        string
@@ -17,344 +19,189 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%d:%d: %s", e.Pos.Line, e.Pos.Col, e.Msg)
 }
 
+// symbols lists the symbol tokens, longest first.
+var symbols = []string{
+	"=>", "->", "<>", "<=", ">=", "::",
+	"(", ")", "[", "]", ",", ";", "|", "_", "=", "<", ">", "+", "-", "*", "^", "@",
+}
+
+type lexer struct {
+	src  string
+	i    int
+	line int
+	col  int
+	toks []token.Token
+}
+
+// Tokenize splits src into tokens ending with one EOF token. On an error it
+// returns the tokens lexed so far, without EOF, and the error.
 func Tokenize(src string) ([]token.Token, error) {
-	var tokens []token.Token
-	i := 0
-	n := len(src)
-
-	for {
-		if i >= n {
-			break
+	l := &lexer{src: src, line: 1, col: 1}
+	for l.i < len(l.src) {
+		if err := l.step(); err != nil {
+			return l.toks, err
 		}
-		c := src[i]
+	}
+	l.toks = append(l.toks, token.Token{Kind: token.EOF, Pos: l.pos()})
+	return l.toks, nil
+}
 
-		// Skip spaces, tabs, newlines
-		if c == ' ' || c == '\t' || c == '\n' {
-			i++
-			continue
+func (l *lexer) pos() token.Pos { return token.Pos{Line: l.line, Col: l.col, Offset: l.i} }
+
+// advance moves forward n bytes, tracking line and column.
+func (l *lexer) advance(n int) {
+	for ; n > 0 && l.i < len(l.src); n-- {
+		if l.src[l.i] == '\n' {
+			l.line++
+			l.col = 1
+		} else {
+			l.col++
 		}
+		l.i++
+	}
+}
 
-		// Handle comment start: (*
-		if c == '(' && i+1 < n && src[i+1] == '*' {
-			_, nextPos, err := tokenizeComment(src, i)
-			if err != nil {
-				return tokens, err
-			}
-			i = nextPos
-			continue
+func (l *lexer) emit(kind token.Kind, text string, pos token.Pos) {
+	l.toks = append(l.toks, token.Token{Kind: kind, Text: text, Pos: pos})
+}
+
+func (l *lexer) errorf(pos token.Pos, incomplete bool, format string, args ...any) error {
+	return &Error{Pos: pos, Msg: fmt.Sprintf(format, args...), Incomplete: incomplete}
+}
+
+func (l *lexer) step() error {
+	c := l.src[l.i]
+	rest := l.src[l.i:]
+	pos := l.pos()
+	switch {
+	case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		l.advance(1)
+		return nil
+	case strings.HasPrefix(rest, "(*"):
+		return l.comment()
+	case c == '"':
+		return l.str()
+	case isDigit(c):
+		l.emit(token.INT, l.take(isDigit), pos)
+		return nil
+	case c == '~':
+		l.advance(1)
+		if l.i < len(l.src) && isDigit(l.src[l.i]) {
+			l.emit(token.INT, "~"+l.take(isDigit), pos)
+		} else {
+			l.emit(token.IDENT, "~", pos)
 		}
+		return nil
+	case c == '\'':
+		if len(rest) < 2 || !isLetter(rest[1]) {
+			return l.errorf(pos, false, "type variable must start with a letter")
+		}
+		l.advance(1)
+		l.emit(token.TYVAR, "'"+l.take(isAlnum), pos)
+		return nil
+	case isLetter(c):
+		l.name(pos)
+		return nil
+	}
+	for _, s := range symbols {
+		if strings.HasPrefix(rest, s) {
+			l.advance(len(s))
+			l.emit(token.SYMBOL, s, pos)
+			return nil
+		}
+	}
+	return l.errorf(pos, false, "unexpected character %q", c)
+}
 
-		var tok token.Token
-		var err error
+// take consumes the longest run of bytes matching ok and returns it.
+func (l *lexer) take(ok func(byte) bool) string {
+	start := l.i
+	for l.i < len(l.src) && ok(l.src[l.i]) {
+		l.advance(1)
+	}
+	return l.src[start:l.i]
+}
 
+func (l *lexer) name(pos token.Pos) {
+	text := l.take(isNameChar)
+	// Int.toString: an uppercase name, a dot, then a name, with no spaces.
+	for isUpper(text[0]) && l.i+1 < len(l.src) && l.src[l.i] == '.' && isLetter(l.src[l.i+1]) {
+		l.advance(1)
+		text += "." + l.take(isNameChar)
+	}
+	switch {
+	case strings.Contains(text, "."):
+		l.emit(token.LONGID, text, pos)
+	case token.Keywords[text]:
+		l.emit(token.KEYWORD, text, pos)
+	case isUpper(text[0]) || text == "true" || text == "false" || text == "nil":
+		l.emit(token.CON, text, pos)
+	default:
+		l.emit(token.IDENT, text, pos)
+	}
+}
+
+// comment skips a comment; comments nest.
+func (l *lexer) comment() error {
+	pos := l.pos()
+	depth := 0
+	for l.i < len(l.src) {
+		rest := l.src[l.i:]
 		switch {
-		case isDigit(c):
-			tok, i, err = tokenizeInt(src, i)
-		case c == '~' && i+1 < n && isDigit(src[i+1]):
-			tok, i, err = tokenizeIntWithTilde(src, i)
-		case c == '~':
-			tok, i, err = singleCharToken(src, i, token.IDENT)
-		case isLetter(c) || c == '_':
-			// Uppercase letters start long identifiers (e.g., Int.toString)
-			if isUpper(c) {
-				tok, i, err = tokenizeLongId(src, i)
-			} else {
-				tok, i, err = tokenizeName(src, i)
-			}
-		case c == '=':
-			tok, i, err = tokenizeSymbol(src, i, byte('='))
-		case c == '<':
-			tok, i, err = tokenizeSymbol(src, i, byte('<'))
-		case c == '>':
-			tok, i, err = tokenizeSymbol(src, i, byte('>'))
-		case c == '(':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == ')':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == '[':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == ']':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == ',':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == ';':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == '|':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == ':':
-			// Check for :: before :
-			if i+1 < n && src[i+1] == ':' {
-				tok, i, err = tokenizeSymbol(src, i, byte(':'))
-			} else {
-				tok, i, err = singleCharToken(src, i, token.SYMBOL)
-			}
-		case c == '_':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == '+':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == '-':
-			tok, i, err = tokenizeSymbol(src, i, byte('-'))
-		case c == '*':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == '^':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == '@':
-			tok, i, err = singleCharToken(src, i, token.SYMBOL)
-		case c == '"':
-			tok, i, err = tokenizeString(src, i)
-		case c == '\'':
-			tok, i, err = tokenizeTyVar(src, i)
-		default:
-			return tokens, &Error{Pos: posAt(src, i), Msg: "unexpected character: " + string(c)}
-		}
-
-		if err != nil {
-			return tokens, err
-		}
-
-		tokens = append(tokens, tok)
-	}
-
-	// Always end with EOF token
-	tokens = append(tokens, token.Token{Kind: token.EOF, Text: "", Pos: posAt(src, i)})
-
-	return tokens, nil
-}
-
-func tokenizeComment(src string, i int) (token.Token, int, error) {
-	start := i + 2 // skip "(*" relative to i
-	j := start
-	n := len(src)
-	depth := 1
-
-	for ; j < n && depth > 0; j++ {
-		if src[j] == '*' && j+1 < n && src[j+1] == ')' {
-			depth--
-			j++ // skip *)
-		} else if src[j] == '(' {
+		case strings.HasPrefix(rest, "(*"):
 			depth++
-		}
-	}
-
-	if depth > 0 {
-		return token.Token{}, 0, &Error{Pos: posAt(src, i), Msg: "unclosed comment", Incomplete: true}
-	}
-
-	// Skip to the next newline or end of input (but only skip comment content, not code after *)
-	for ; j < n && src[j] != '\n'; j++ {
-		// skip comment content
-	}
-	
-	// If we reached end of string without finding a newline, go back to position after *)
-	if j >= n {
-		j = 17 // position after the closing ) (which is at index 16)
-	}
-	return token.Token{}, j, nil
-}
-
-func tokenizeString(src string, i int) (token.Token, int, error) {
-	start := i + 1 // skip opening "
-	j := start
-	n := len(src)
-	escaped := false
-	
-	for ; j < n; j++ {
-		c := src[j]
-		if escaped {
-			// Check for valid escapes
-			switch c {
-			case 'n', 't', '\\', '"':
-				escaped = false
-				continue
-			default:
-				return token.Token{}, 0, &Error{Pos: posAt(src, j), Msg: "invalid escape sequence"}
+			l.advance(2)
+		case strings.HasPrefix(rest, "*)"):
+			depth--
+			l.advance(2)
+			if depth == 0 {
+				return nil
 			}
-		}
-
-		if c == '\\' {
-			escaped = true
-			continue
-		}
-
-		if c == '"' {
-			// Unescape the text
-			text := unescapeString(src[start:j])
-			return token.Token{Kind: token.STRING, Text: text, Pos: posAt(src, start)}, j + 1, nil
-		}
-
-		// Newline in string is incomplete
-		if c == '\n' {
-			return token.Token{}, 0, &Error{Pos: posAt(src, j), Msg: "unclosed string", Incomplete: true}
-		}
-	}
-
-	// Reached end of input without closing quote
-	return token.Token{}, 0, &Error{Pos: posAt(src, start), Msg: "unclosed string", Incomplete: true}
-}
-
-func tokenizeIntWithTilde(src string, i int) (token.Token, int, error) {
-	start := i
-	i++ // skip ~
-	for ; i < len(src) && isDigit(src[i]); i++ {
-		// continue collecting digits
-	}
-	text := src[start:i] // include ~ and all digits
-	return token.Token{Kind: token.INT, Text: text, Pos: posAt(src, start)}, i, nil
-}
-
-func tokenizeTyVar(src string, i int) (token.Token, int, error) {
-	start := i
-	// Must be followed by a letter
-	if i+1 >= len(src) || !isLetter(src[i+1]) {
-		return token.Token{}, 0, fmt.Errorf("type variable must be followed by a letter")
-	}
-
-	i++ // skip the '
-	for ; i < len(src) && (isLetter(src[i]) || isDigit(src[i])); i++ {
-		// continue collecting letters and digits
-	}
-
-	text := src[start:i] // include the '
-	return token.Token{Kind: token.TYVAR, Text: text, Pos: posAt(src, start)}, i, nil
-}
-
-func tokenizeLongId(src string, i int) (token.Token, int, error) {
-	start := i
-	for ; i < len(src); i++ {
-		c := src[i]
-		if c == '.' && i+1 < len(src) && isLetter(src[i+1]) {
-			i++ // skip the dot
-			continue
-		}
-		if !isLetter(c) && c != '.' {
-			break  // Stop at non-letter, non-dot (space, operator, etc.)
-		}
-	}
-
-	text := src[start:i]
-	
-	// If there were no dots, it's a constructor (e.g., Int), not a long id
-	if text == "" || !strings.Contains(text, ".") {
-		if isUpper(text[0]) || text == "true" || text == "false" || text == "nil" {
-			return token.Token{Kind: token.CON, Text: text, Pos: posAt(src, start)}, i, nil
-		}
-	}
-	
-	return token.Token{Kind: token.LONGID, Text: text, Pos: posAt(src, start)}, i, nil
-}
-
-func isDigit(c byte) bool {
-	return c >= '0' && c <= '9'
-}
-
-func isLetter(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-}
-
-func tokenizeInt(src string, i int) (token.Token, int, error) {
-	start := i
-	for i < len(src) && isDigit(src[i]) {
-		i++
-	}
-	text := src[start:i]
-	return token.Token{Kind: token.INT, Text: text, Pos: posAt(src, start)}, i, nil
-}
-
-func tokenizeName(src string, i int) (token.Token, int, error) {
-	start := i
-	for i < len(src) && (isLetter(src[i]) || isDigit(src[i]) || src[i] == '_' || src[i] == '\'') {
-		i++
-	}
-	text := src[start:i]
-
-	if token.Keywords[text] {
-		return token.Token{Kind: token.KEYWORD, Text: text, Pos: posAt(src, start)}, i, nil
-	}
-
-	if isUpper(text[0]) || text == "true" || text == "false" || text == "nil" {
-		return token.Token{Kind: token.CON, Text: text, Pos: posAt(src, start)}, i, nil
-	}
-
-	return token.Token{Kind: token.IDENT, Text: text, Pos: posAt(src, start)}, i, nil
-}
-
-func tokenizeSymbol(src string, i int, first byte) (token.Token, int, error) {
-	start := i
-	if first == '=' || first == '<' || first == '>' || first == '-' || first == ':' {
-		// Multi-char symbols need special handling
-		peek := i + 1
-		if peek >= len(src) {
-			return token.Token{Kind: token.SYMBOL, Text: string(first), Pos: posAt(src, start)}, i + 1, nil
-		}
-
-		switch second := src[peek]; {
-		case first == '=' && second == '>':
-			return token.Token{Kind: token.SYMBOL, Text: "=>", Pos: posAt(src, start)}, i + 2, nil
-		case first == '<' && second == '>':
-			return token.Token{Kind: token.SYMBOL, Text: "<>", Pos: posAt(src, start)}, i + 2, nil
-		case first == '<' && second == '=':
-			return token.Token{Kind: token.SYMBOL, Text: "<=", Pos: posAt(src, start)}, i + 2, nil
-		case first == '>' && second == '=':
-			return token.Token{Kind: token.SYMBOL, Text: ">=", Pos: posAt(src, start)}, i + 2, nil
-		case first == ':' && second == ':':
-			return token.Token{Kind: token.SYMBOL, Text: "::", Pos: posAt(src, start)}, i + 2, nil
-		case first == '-' && second == '>':
-			return token.Token{Kind: token.SYMBOL, Text: "->", Pos: posAt(src, start)}, i + 2, nil
 		default:
-			return token.Token{Kind: token.SYMBOL, Text: string(first), Pos: posAt(src, start)}, i + 1, nil
+			l.advance(1)
 		}
 	}
-	return token.Token{}, 0, fmt.Errorf("unexpected character after %q: %q", string(first), string(src[i]))
+	return l.errorf(pos, true, "unclosed comment")
 }
 
-func singleCharToken(src string, i int, kind token.Kind) (token.Token, int, error) {
-	if i >= len(src) {
-		return token.Token{}, 0, fmt.Errorf("unexpected end of input")
-	}
-	c := src[i]
-	return token.Token{Kind: kind, Text: string(c), Pos: posAt(src, i)}, i + 1, nil
-}
-
-func unescapeString(s string) string {
-	result := make([]byte, 0, len(s))
-	inEscape := false
-	for i := 0; i < len(s); i++ {
-		if inEscape {
-			switch s[i] {
-			case 'n':
-				result = append(result, '\n')
-			case 't':
-				result = append(result, '\t')
-			case '\\', '"':
-				result = append(result, s[i])
-			default:
-				// Keep invalid escapes as-is
-				result = append(result, s[i-1], s[i])
+func (l *lexer) str() error {
+	pos := l.pos()
+	l.advance(1)
+	var b strings.Builder
+	for l.i < len(l.src) {
+		c := l.src[l.i]
+		switch c {
+		case '"':
+			l.advance(1)
+			l.emit(token.STRING, b.String(), pos)
+			return nil
+		case '\n':
+			return l.errorf(pos, true, "unclosed string")
+		case '\\':
+			if l.i+1 >= len(l.src) {
+				return l.errorf(pos, true, "unclosed string")
 			}
-			inEscape = false
-		} else if s[i] == '\\' {
-			inEscape = true
-		} else {
-			result = append(result, s[i])
+			switch e := l.src[l.i+1]; e {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case '\\', '"':
+				b.WriteByte(e)
+			default:
+				return l.errorf(l.pos(), false, "invalid escape \\%c in string", e)
+			}
+			l.advance(2)
+		default:
+			b.WriteByte(c)
+			l.advance(1)
 		}
 	}
-	return string(result)
+	return l.errorf(pos, true, "unclosed string")
 }
 
-func posAt(src string, offset int) token.Pos {
-	line := 1
-	col := 1
-	for i := 0; i < offset && i < len(src); i++ {
-		if src[i] == '\n' {
-			line++
-			col = 1
-		} else {
-			col++
-		}
-	}
-	return token.Pos{Line: line, Col: col, Offset: offset}
-}
-
-func isUpper(c byte) bool {
-	return c >= 'A' && c <= 'Z'
-}
+func isDigit(c byte) bool    { return c >= '0' && c <= '9' }
+func isUpper(c byte) bool    { return c >= 'A' && c <= 'Z' }
+func isLetter(c byte) bool   { return (c >= 'a' && c <= 'z') || isUpper(c) }
+func isAlnum(c byte) bool    { return isLetter(c) || isDigit(c) }
+func isNameChar(c byte) bool { return isAlnum(c) || c == '_' || c == '\'' }
