@@ -1,7 +1,11 @@
 // Package builtins holds the table of predefined values and their ML types.
 package builtins
 
-import "github.com/holmes89/mole/value"
+import (
+	"io"
+
+	"github.com/holmes89/mole/value"
+)
 
 // ApplyFunc calls an ML function value.
 type ApplyFunc func(fn, arg value.Value) (value.Value, error)
@@ -16,9 +20,10 @@ func fn(name string, f func(value.Value) (value.Value, error)) value.Builtin {
 	return value.Builtin{Name: name, Fn: f}
 }
 
-// Table returns every builtin. apply calls an ML function value.
-func Table(apply ApplyFunc) []Entry {
-	return []Entry{
+// Table returns every builtin. apply calls an ML function value; print
+// writes to out.
+func Table(apply ApplyFunc, out io.Writer) []Entry {
+	return append([]Entry{
 		{"+", "int * int -> int", intOp("+", func(a, b int64) (value.Value, error) { return value.Int(a + b), nil })},
 		{"-", "int * int -> int", intOp("-", func(a, b int64) (value.Value, error) { return value.Int(a - b), nil })},
 		{"*", "int * int -> int", intOp("*", func(a, b int64) (value.Value, error) { return value.Int(a * b), nil })},
@@ -99,5 +104,5 @@ func Table(apply ApplyFunc) []Entry {
 		{"Empty", "exn", value.ExnEmpty},
 		{"Subscript", "exn", value.ExnSubscript},
 		{"Fail", "string -> exn", value.ConFn{Name: "Fail", ID: value.FailID}},
-	}
+	}, hofEntries(apply, out)...)
 }

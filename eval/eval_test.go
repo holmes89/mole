@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -10,9 +11,12 @@ import (
 	"github.com/holmes89/mole/value"
 )
 
+// out collects print output in tests.
+var out bytes.Buffer
+
 func newEnv() *env.Env {
 	en := env.New(nil)
-	for _, e := range builtins.Table(Apply) {
+	for _, e := range builtins.Table(Apply, &out) {
 		en.Define(e.Name, e.Value)
 	}
 	return en

@@ -11,7 +11,7 @@ func list(vs ...value.Value) *value.List { return value.FromSlice(vs) }
 
 func call(t *testing.T, name string, arg value.Value) (value.Value, error) {
 	t.Helper()
-	for _, e := range Table(nil) {
+	for _, e := range Table(nil, nil) {
 		if e.Name == name {
 			b, ok := e.Value.(value.Builtin)
 			if !ok {
@@ -102,7 +102,7 @@ func TestErrors(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	for _, e := range Table(nil) {
+	for _, e := range Table(nil, nil) {
 		if e.Type == "" {
 			t.Errorf("%s has no type", e.Name)
 		}
