@@ -15,3 +15,6 @@
 # vendor/
 
 bin/
+
+# Golden expected outputs are acceptance files, not coverage output.
+!tests/golden/*.out

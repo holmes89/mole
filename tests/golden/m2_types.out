@@ -1,0 +1,29 @@
+val it = 42 : int
+val s = "mole" : string
+val double = fn : int -> int
+val id = fn : 'a -> 'a
+val it = 3 : int
+val it = "three" : string
+val it = (1,true) : int * bool
+val compose = fn : ('a -> 'b) -> ('c -> 'a) -> 'c -> 'b
+val quad = fn : int -> int
+val it = 12 : int
+val len = fn : 'a list -> int
+val it = 3 : int
+val it = [2,4,6] : int list
+val it = [] : 'a list
+val it = [[1,2],[3]] : int list list
+val it = fn : 'a * 'b -> 'b * 'a
+val it = (1,"a") : int * string
+val eq = fn : 'a * 'a -> bool
+hi
+val it = () : unit
+val it = [1,2,3] : int list
+val it = fn : ('a -> bool) -> 'a list -> 'a list
+Error:
+Error:
+Error:
+Error:
+Error:
+Error:
+val it = 42 : int
