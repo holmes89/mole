@@ -45,8 +45,3 @@ func (p *parser) parseAtomicPat() (ast.Pat, error) {
 	}
 	return nil, p.errorf(t, "expected pattern, found %s", describe(t))
 }
-
-// parseDec parses a declaration. Task 009 replaces this stub.
-func (p *parser) parseDec() (ast.Dec, error) {
-	return nil, p.errorf(p.peek(), "declarations not supported yet")
-}
