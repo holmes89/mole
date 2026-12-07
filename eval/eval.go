@@ -10,6 +10,27 @@ import (
 	"github.com/holmes89/mole/value"
 )
 
+// Closure is a function value: fn arms with the environment they close over.
+type Closure struct {
+	Arms []ast.Arm
+	Env  *env.Env
+}
+
+// enter matches arg against the arms and returns the chosen body with a new
+// frame holding the bindings, or raises Match.
+func (c *Closure) enter(arg value.Value) (ast.Expr, *env.Env, error) {
+	for _, arm := range c.Arms {
+		if bs, ok := Match(arm.Pat, arg, c.Env); ok {
+			frame := env.New(c.Env)
+			for _, b := range bs {
+				frame.Define(b.Name, b.Value)
+			}
+			return arm.Body, frame, nil
+		}
+	}
+	return nil, nil, &value.Raise{Exn: value.ExnMatch}
+}
+
 // Eval evaluates e in en. It is a loop: tail positions assign a new e (and
 // en) and continue, so tail calls do not grow the Go stack.
 func Eval(e ast.Expr, en *env.Env) (value.Value, error) {
@@ -84,7 +105,30 @@ func Eval(e ast.Expr, en *env.Env) (value.Value, error) {
 			if err != nil {
 				return nil, err
 			}
-			return Apply(f, arg)
+			c, ok := f.(*Closure)
+			if !ok {
+				return Apply(f, arg)
+			}
+			body, frame, err := c.enter(arg)
+			if err != nil {
+				return nil, err
+			}
+			e, en = body, frame
+		case *ast.Fn:
+			return &Closure{Arms: x.Arms, Env: en}, nil
+		case *ast.Let:
+			frame := env.New(en)
+			for _, d := range x.Decs {
+				if _, err := ExecDec(d, frame); err != nil {
+					return nil, err
+				}
+			}
+			for _, b := range x.Body[:len(x.Body)-1] {
+				if _, err := Eval(b, frame); err != nil {
+					return nil, err
+				}
+			}
+			e, en = x.Body[len(x.Body)-1], frame
 		default:
 			return nil, errors.New("not supported yet")
 		}
@@ -98,6 +142,12 @@ func Apply(fn, arg value.Value) (value.Value, error) {
 		return f.Fn(arg)
 	case value.ConFn:
 		return value.Con{Name: f.Name, ID: f.ID, Arg: arg}, nil
+	case *Closure:
+		body, frame, err := f.enter(arg)
+		if err != nil {
+			return nil, err
+		}
+		return Eval(body, frame)
 	}
 	return nil, errors.New("not a function")
 }
