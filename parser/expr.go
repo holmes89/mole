@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -10,182 +9,91 @@ import (
 	"github.com/holmes89/mole/token"
 )
 
+// ParseExpr parses one expression and requires the end of input after it.
 func ParseExpr(src string) (ast.Expr, error) {
 	toks, err := lexer.Tokenize(src)
 	if err != nil {
 		return nil, err
 	}
 	p := &parser{toks: toks}
-	expr, ok := p.parseExpr()
-	if !ok {
-		return nil, Error{Pos: p.peek().Pos, Msg: "expected expression"}
+	e, err := p.parseExpr()
+	if err != nil {
+		return nil, err
 	}
-	if p.peek().Kind != token.EOF {
-		return nil, Error{Pos: p.peek().Pos, Msg: "unexpected token after expression"}
+	if t := p.peek(); t.Kind != token.EOF {
+		return nil, p.errorf(t, "unexpected %s after expression", describe(t))
 	}
-	return expr, nil
+	return e, nil
 }
 
-func (p *parser) parseExpr() (ast.Expr, bool) {
+// unsupported keywords that may start or continue an expression.
+var unsupported = map[string]bool{"case": true, "raise": true, "handle": true}
+
+// parseExpr parses the forms that extend as far right as possible (if, fn),
+// then an infix expression.
+func (p *parser) parseExpr() (ast.Expr, error) {
 	t := p.peek()
-	switch t.Kind {
-	case token.KEYWORD:
-		switch t.Text {
-		case "if":
-			fmt.Printf("DEBUG: parsing if expr at pos %d (%s)\n", t.Pos, t.Text)
-			p.next() // consume "if"
-			fmt.Printf("DEBUG: after consuming if, at pos %d (%v %q)\n", p.peek().Pos, p.peek().Kind, p.peek().Text)
-			cond, ok := p.parseExpr()
-			if !ok {
-				return nil, false
-			} else if p.peek().Text != "then" {
-				fmt.Printf("DEBUG: after cond, at pos %d (%v %q), expecting 'then' but got '%s'\n", p.peek().Pos, p.peek().Kind, p.peek().Text, p.peek().Text)
-				p.next() // consume "then"
-				thenExpr, ok := p.parseExpr()
-				if !ok {
-					return nil, false
-				} else if p.peek().Text != "else" {
-					fmt.Printf("DEBUG: after thenExpr, at pos %d (%v %q), expecting 'else' but got '%s'\n", p.peek().Pos, p.peek().Kind, p.peek().Text, p.peek().Text)
-					p.next() // consume "else"
-					elseExpr, ok := p.parseExpr()
-					if !ok {
-						return nil, false
-					} else {
-						expr := &ast.If{Node: ast.Node{P: t.Pos}, Cond: cond, Then: thenExpr, Else: elseExpr}
-						return expr, true
-					}
-				}
-			}
-		case "fn":
-			fmt.Printf("DEBUG: parsing fn expr at pos %d (%s)\n", t.Pos, t.Text)
-			p.next() // consume "fn"
-			fmt.Printf("DEBUG: after consuming fn, at pos %d (%v %q)\n", p.peek().Pos, p.peek().Kind, p.peek().Text)
-			pats, ok := p.parsePats()
-			if !ok {
-				return nil, false
-			} else {
-				fmt.Printf("DEBUG: after parsePats(), at pos %d (%v %q), got %d patterns\n", p.peek().Pos, p.peek().Kind, p.peek().Text, len(pats))
-				body, ok := p.parseExpr()
-				if !ok {
-					return nil, false
-				} else {
-					fmt.Printf("DEBUG: after parseExpr(body), at pos %d (%v %q)\n", p.peek().Pos, p.peek().Kind, p.peek().Text)
-					expr := &ast.Fn{Node: ast.Node{P: t.Pos}, Pats: pats, Body: body}
-					return expr, true
-				}
-			}
-		case "let":
-			fmt.Printf("DEBUG: parsing let expr at pos %d (%s)\n", t.Pos, t.Text)
-			p.next() // consume "let"
-			var e ast.Expr = nil
-			var b bool = false
-			e = nil
-			b = false
-			return e, b
-		default:
-			fmt.Printf("DEBUG: default case for KEYWORD at pos %d (%s)\n", t.Pos, t.Text)
-			var e ast.Expr = nil
-			var b bool = false
-			e = nil
-			b = false
-			return e, b
-		}
-	case token.SYMBOL:
-		fmt.Printf("DEBUG: SYMBOL case at pos %d (%v %q)\n", t.Pos, t.Kind, t.Text)
-		if t.Text == "(" {
-			return p.parseBinary(1)
-		} else {
-			return p.parseBinary(1)
+	if t.Kind == token.KEYWORD {
+		switch {
+		case t.Text == "if":
+			return p.parseIf()
+		case t.Text == "fn":
+			return p.parseFn()
+		case unsupported[t.Text]:
+			return nil, p.errorf(t, "%s not supported", t.Text)
 		}
 	}
-	return p.parseBinary(1)
+	e, err := p.parseBinary(1)
+	if err != nil {
+		return nil, err
+	}
+	if t := p.peek(); t.Kind == token.KEYWORD && unsupported[t.Text] {
+		return nil, p.errorf(t, "%s not supported", t.Text)
+	}
+	return e, nil
 }
 
-func (p *parser) parsePats() ([]ast.Pat, bool) {
-	var pats []ast.Pat
-	if p.peek().Text == "(" {
-		p.next() // consume "("
-		for p.peek().Text != ")" {
-			pat, ok := p.parsePat()
-			if !ok {
-				return nil, false
-			}
-			pats = append(pats, pat)
-			if p.peek().Text == "," {
-				p.next() // consume ","
-			} else if p.peek().Text == "=>" {
-				break
-			} else {
-				break
-			}
-		}
-		p.next() // consume ")"
-		if len(pats) == 0 {
-			return []ast.Pat{}, true
-		}
-		return pats, true
-	} else {
-		pat, ok := p.parsePat()
-		if !ok {
-			return nil, false
-		}
-		p.next() // consume "=>"
-		return []ast.Pat{pat}, true
+func (p *parser) parseIf() (ast.Expr, error) {
+	start := p.next()
+	cond, err := p.parseExpr()
+	if err != nil {
+		return nil, err
 	}
+	if err := p.expectKw("then"); err != nil {
+		return nil, err
+	}
+	then, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectKw("else"); err != nil {
+		return nil, err
+	}
+	els, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.If{Node: ast.Node{P: start.Pos}, Cond: cond, Then: then, Else: els}, nil
 }
 
-func (p *parser) parsePat() (ast.Pat, bool) {
-	t := p.peek()
-	switch t.Kind {
-	case token.SYMBOL:
-		if t.Text == "(" {
-			return p.parseParenPat()
-		}
-		if t.Text == "_" {
-			p.next()
-			return &ast.PWild{Node: ast.Node{P: t.Pos}}, true
-		}
-	case token.IDENT, token.LONGID:
-		p.next()
-		return &ast.PVar{Node: ast.Node{P: t.Pos}, Name: t.Text}, true
+func (p *parser) parseFn() (ast.Expr, error) {
+	start := p.next()
+	pat, err := p.parsePat()
+	if err != nil {
+		return nil, err
 	}
-
-	expr, ok := p.parseExpr()
-	if ok {
-		return expr, false
+	if err := p.expectSym("=>"); err != nil {
+		return nil, err
 	}
-
-	return nil, false
+	body, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.Fn{Node: ast.Node{P: start.Pos}, Arms: []ast.Arm{{Pat: pat, Body: body}}}, nil
 }
 
-func (p *parser) parseParenPat() (ast.Pat, bool) {
-	p.next() // consume "("
-	var elems []ast.Pat
-	for p.peek().Text != ")" {
-		pat, ok := p.parsePat()
-		if !ok {
-			return nil, false
-		}
-		elems = append(elems, pat)
-		if p.peek().Text == "," {
-			p.next() // consume ","
-		} else {
-			break
-		}
-	}
-	p.next() // consume ")"
-
-	if len(elems) == 0 {
-		return &ast.PTuple{Node: ast.Node{}, Elems: []ast.Pat{}}, true
-	}
-	if len(elems) == 1 {
-		return elems[0], true
-	}
-	return &ast.PTuple{Node: ast.Node{P: elems[0].Pos()}, Elems: elems}, true
-}
-
-// operatorLevel returns the precedence level of an operator.
-// Higher number means higher precedence (binds tighter).
+// operatorLevel gives an infix operator's precedence (higher binds tighter),
+// or 0 for a token that is not an infix operator.
 func operatorLevel(t token.Token) int {
 	switch t.Kind {
 	case token.KEYWORD:
@@ -198,200 +106,201 @@ func operatorLevel(t token.Token) int {
 			return 3
 		case "div", "mod":
 			return 7
-		default:
-			return 0
 		}
 	case token.SYMBOL:
 		switch t.Text {
+		case "=", "<>", "<", ">", "<=", ">=":
+			return 4
 		case "::", "@":
 			return 5
 		case "+", "-", "^":
 			return 6
-		case "*", "div", "mod":
+		case "*":
 			return 7
-		case "=", "<>", "<", ">", "<=", ">=":
-			return 4
-		default:
-			return 0
 		}
-	default:
-		return 0
 	}
+	return 0
 }
 
-// isRightAssociative returns true if the operator at level l is right-associative.
-func isRightAssociative(l int) bool {
-	switch l {
-	case 5: // ::, @
-		return true
-	default:
-		return false
+func (p *parser) parseBinary(minLevel int) (ast.Expr, error) {
+	left, err := p.parseApp()
+	if err != nil {
+		return nil, err
 	}
-}
-
-func (p *parser) parseBinary(minLevel int) (ast.Expr, bool) {
-	fmt.Printf("DEBUG: parseBinary(%d) at pos %d (%v %q)\n", minLevel, p.peek().Pos, p.peek().Kind, p.peek().Text)
-	left, ok := p.parseApp()
-	if !ok {
-		return nil, false
-	}
-
 	for {
-		t := p.peek()
-		l := operatorLevel(t)
-
-		if l < minLevel {
-			break
+		op := p.peek()
+		level := operatorLevel(op)
+		if level == 0 || level < minLevel {
+			return left, nil
 		}
-
-		fmt.Printf("DEBUG: consuming operator %s at pos %d (%v %q)\n", t.Text, t.Pos, t.Kind, t.Text)
-		p.next() // consume the operator
-
-		// For left-associative operators, parse right at level+1
-		// For right-associative operators (like ::, @), parse right at same level
-		parseRightLevel := l + 1
-		if isRightAssociative(l) {
-			parseRightLevel = l
+		p.next()
+		next := level + 1
+		if level == 5 { // :: and @ are right associative
+			next = level
 		}
-
-		fmt.Printf("DEBUG: about to call parseBinary(%d) for right side\n", parseRightLevel)
-		right, ok := p.parseBinary(parseRightLevel)
-		if !ok {
-			return nil, false
+		right, err := p.parseBinary(next)
+		if err != nil {
+			return nil, err
 		}
-
-		var expr ast.Expr
-
-		switch t.Text {
+		node := ast.Node{P: op.Pos}
+		switch op.Text {
 		case "orelse":
-			expr = &ast.OrElse{Node: ast.Node{P: t.Pos}, L: left, R: right}
+			left = &ast.OrElse{Node: node, L: left, R: right}
 		case "andalso":
-			expr = &ast.AndAlso{Node: ast.Node{P: t.Pos}, L: left, R: right}
+			left = &ast.AndAlso{Node: node, L: left, R: right}
 		default:
-			// For all other operators, create an App node with a tuple of arguments
-			expr = &ast.App{
-				Node: ast.Node{P: t.Pos},
-				Fn:   &ast.Var{Node: ast.Node{P: t.Pos}, Name: t.Text},
-				Arg:  &ast.Tuple{Node: ast.Node{P: t.Pos}, Elems: []ast.Expr{left, right}},
+			left = &ast.App{
+				Node: node,
+				Fn:   &ast.Var{Node: node, Name: op.Text},
+				Arg:  &ast.Tuple{Node: node, Elems: []ast.Expr{left, right}},
 			}
 		}
-
-		left = expr
 	}
-
-	return left, true
 }
 
+// startsAtom reports whether t can begin an atomic expression.
 func startsAtom(t token.Token) bool {
 	switch t.Kind {
 	case token.INT, token.STRING, token.IDENT, token.LONGID, token.CON:
 		return true
 	case token.SYMBOL:
-		// Include => so that fn expressions work correctly
-		if t.Text == "=>" {
-			return true
-		}
 		return t.Text == "(" || t.Text == "["
-	default:
-		return false
+	case token.KEYWORD:
+		return t.Text == "let"
 	}
+	return false
 }
 
-func (p *parser) parseApp() (ast.Expr, bool) {
-	fmt.Printf("DEBUG: parseApp at pos %d (%v %q)\n", p.peek().Pos, p.peek().Kind, p.peek().Text)
-	expr, ok := p.parseAtom()
-	if !ok {
-		return nil, false
+// parseApp parses an atom applied to zero or more atoms, left associative.
+func (p *parser) parseApp() (ast.Expr, error) {
+	e, err := p.parseAtom()
+	if err != nil {
+		return nil, err
 	}
 	for startsAtom(p.peek()) {
-		arg, ok := p.parseAtom()
-		if !ok {
-			return nil, false
+		arg, err := p.parseAtom()
+		if err != nil {
+			return nil, err
 		}
-		expr = &ast.App{Fn: expr, Arg: arg}
+		e = &ast.App{Node: ast.Node{P: e.Pos()}, Fn: e, Arg: arg}
 	}
-	return expr, true
+	return e, nil
 }
 
-func (p *parser) parseAtom() (ast.Expr, bool) {
-	fmt.Printf("DEBUG: parseAtom at pos %d (%v %q)\n", p.peek().Pos, p.peek().Kind, p.peek().Text)
+func (p *parser) parseAtom() (ast.Expr, error) {
 	t := p.peek()
+	node := ast.Node{P: t.Pos}
 	switch t.Kind {
 	case token.INT:
 		p.next()
-		text := t.Text
-		var v int64
-		var err error
-		if strings.HasPrefix(text, "~") {
-			v, err = strconv.ParseInt(text[1:], 10, 64)
-			if err != nil {
-				return nil, false
-			}
-			v = -v
-		} else {
-			v, err = strconv.ParseInt(text, 10, 64)
-			if err != nil {
-				return nil, false
-			}
+		v, err := strconv.ParseInt(strings.Replace(t.Text, "~", "-", 1), 10, 64)
+		if err != nil {
+			return nil, p.errorf(t, "integer %s out of range", t.Text)
 		}
-		return &ast.IntLit{Node: ast.Node{P: t.Pos}, Value: v}, true
+		return &ast.IntLit{Node: node, Value: v}, nil
 	case token.STRING:
 		p.next()
-		return &ast.StrLit{Node: ast.Node{P: t.Pos}, Value: t.Text}, true
-	case token.IDENT, token.LONGID, token.TYVAR:
+		return &ast.StrLit{Node: node, Value: t.Text}, nil
+	case token.IDENT, token.LONGID:
 		p.next()
-		return &ast.Var{Node: ast.Node{P: t.Pos}, Name: t.Text}, true
+		return &ast.Var{Node: node, Name: t.Text}, nil
 	case token.CON:
 		p.next()
-		return &ast.Con{Node: ast.Node{P: t.Pos}, Name: t.Text}, true
+		return &ast.Con{Node: node, Name: t.Text}, nil
 	case token.SYMBOL:
 		if t.Text == "(" || t.Text == "[" {
 			return p.parseDelimited()
 		}
+	case token.KEYWORD:
+		if t.Text == "let" {
+			return p.parseLet()
+		}
+		if unsupported[t.Text] {
+			return nil, p.errorf(t, "%s not supported", t.Text)
+		}
 	}
-	return nil, false
+	return nil, p.errorf(t, "expected expression, found %s", describe(t))
 }
 
-func (p *parser) parseDelimited() (ast.Expr, bool) {
+// parseDelimited parses (), (e), (e, e ...), (e; e ...), [] and [e, e ...].
+func (p *parser) parseDelimited() (ast.Expr, error) {
 	open := p.next()
-	close := ")"
+	closing := ")"
 	if open.Text == "[" {
-		close = "]"
+		closing = "]"
 	}
 	node := ast.Node{P: open.Pos}
 	var elems []ast.Expr
-	separator := ""
-	if p.peek().Text != close {
-		for {
-			expr, ok := p.parseExpr()
-			if !ok {
-				return nil, false
-			}
-			elems = append(elems, expr)
-			if p.peek().Text == close {
-				break
-			}
-			if separator == "" {
-				separator = p.peek().Text
-				if separator != "," && (separator != ";" || open.Text != "(") {
-					return nil, false
-				}
-			}
-			if p.peek().Text != separator {
-				return nil, false
-			}
+	sep := ""
+	for !p.isSym(closing) {
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		elems = append(elems, e)
+		if p.isSym(closing) {
+			break
+		}
+		t := p.peek()
+		if sep == "" && t.Kind == token.SYMBOL && (t.Text == "," || (t.Text == ";" && open.Text == "(")) {
+			sep = t.Text
+		}
+		if err := p.expectSym(orDefault(sep, ",")); err != nil {
+			return nil, p.errorf(t, "expected %q or %q, found %s", orDefault(sep, ","), closing, describe(t))
+		}
+	}
+	p.next()
+	switch {
+	case open.Text == "[":
+		return &ast.List{Node: node, Elems: elems}, nil
+	case sep == ";":
+		return &ast.Seq{Node: node, Exprs: elems}, nil
+	case len(elems) == 1:
+		return elems[0], nil
+	}
+	return &ast.Tuple{Node: node, Elems: elems}, nil
+}
+
+// parseLet parses let decs in e1; e2 ... end. Declarations may be separated
+// by an optional ;.
+func (p *parser) parseLet() (ast.Expr, error) {
+	start := p.next()
+	var decs []ast.Dec
+	for !p.isKw("in") {
+		if t := p.peek(); t.Kind == token.EOF {
+			return nil, p.errorf(t, "expected %q, found end of input", "in")
+		}
+		d, err := p.parseDec()
+		if err != nil {
+			return nil, err
+		}
+		decs = append(decs, d)
+		if p.isSym(";") {
 			p.next()
 		}
 	}
-	p.next() // Consume the closing delimiter.
-	if open.Text == "[" {
-		return &ast.List{Node: node, Elems: elems}, true
+	p.next()
+	var body []ast.Expr
+	for {
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body = append(body, e)
+		if !p.isSym(";") {
+			break
+		}
+		p.next()
 	}
-	if separator == ";" {
-		return &ast.Seq{Node: node, Exprs: elems}, true
+	if err := p.expectKw("end"); err != nil {
+		return nil, err
 	}
-	if len(elems) == 1 {
-		return elems[0], true
+	return &ast.Let{Node: ast.Node{P: start.Pos}, Decs: decs, Body: body}, nil
+}
+
+func orDefault(s, d string) string {
+	if s == "" {
+		return d
 	}
-	return &ast.Tuple{Node: node, Elems: elems}, true
+	return s
 }
