@@ -4,11 +4,14 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/chzyer/readline"
 	"github.com/holmes89/mole/interp"
 )
 
@@ -60,6 +63,46 @@ func runPiped(in *interp.Interpreter, r io.Reader) {
 	}
 }
 
+// runTerminal runs the interactive REPL. The prompt is "- " for a new
+// declaration and "= " while one is unfinished.
 func runTerminal(in *interp.Interpreter) {
-	fmt.Println("interactive mode: see task 022")
+	fmt.Println("Mole ML (Ctrl-D to exit)")
+	history := ""
+	if home, err := os.UserHomeDir(); err == nil {
+		history = filepath.Join(home, ".mole_history")
+	}
+	rl, err := readline.NewEx(&readline.Config{
+		Prompt:                 "- ",
+		HistoryFile:            history,
+		DisableAutoSaveHistory: true,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mole:", err)
+		os.Exit(1)
+	}
+	defer rl.Close()
+	buf, entry := "", ""
+	for {
+		line, err := rl.Readline()
+		if errors.Is(err, readline.ErrInterrupt) {
+			buf, entry = "", ""
+			rl.SetPrompt("- ")
+			continue
+		}
+		if err != nil { // io.EOF: Ctrl-D
+			return
+		}
+		buf = feed(in, buf+line+"\n")
+		entry = strings.TrimSpace(entry + " " + line)
+		if strings.TrimSpace(buf) != "" {
+			rl.SetPrompt("= ")
+			continue
+		}
+		// The input is complete: save it to history as one entry.
+		if entry != "" {
+			_ = rl.SaveHistory(entry)
+		}
+		buf, entry = "", ""
+		rl.SetPrompt("- ")
+	}
 }
