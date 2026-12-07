@@ -1,0 +1,19 @@
+exception Oops
+exception Bad of string
+val safeDiv = fn : int * int -> int
+val it = ~1 : int
+val it = 3 : int
+val it = "x!" : string
+val it = 0 : int
+val it = Bad "y" : exn
+val check = fn : int -> int
+val it = 5 : int
+val it = 8 : int
+uncaught exception Bad "boom"
+uncaught exception Oops
+uncaught exception Fail "nope"
+val firstPos = fn : int list -> int
+val it = 3 : int
+val it = 0 : int
+Error:
+Error:

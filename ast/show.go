@@ -1,169 +1,79 @@
 package ast
 
+import (
+	"strconv"
+	"strings"
+)
+
+// Show prints an Expr, Pat or Dec as a compact s-expression, for tests.
 func Show(n any) string {
 	switch x := n.(type) {
 	case *IntLit:
-		return ShowInt(x.Value)
+		return strconv.FormatInt(x.Value, 10)
 	case *StrLit:
-		return ShowStr(x.Value)
+		return strconv.Quote(x.Value)
 	case *Var:
-		return ShowVar(x.Name)
+		return x.Name
 	case *Con:
-		return ShowCon(x.Name)
+		return x.Name
+	case *PVar:
+		return x.Name
+	case *PWild:
+		return "_"
 	case *Tuple:
-		if len(x.Elems) == 0 {
-			return "()"
-		}
-		s := "(tuple "
-		for i, e := range x.Elems {
-			if i > 0 {
-				s += " "
-			}
-			s += Show(e)
-		}
-		return s + ")"
+		return tuple(showAll(x.Elems))
+	case *PTuple:
+		return tuple(showAll(x.Elems))
 	case *List:
-		if len(x.Elems) == 0 {
-			return "(list)"
-		}
-		s := "(list "
-		for i, e := range x.Elems {
-			if i > 0 {
-				s += " "
-			}
-			s += Show(e)
-		}
-		return s + ")"
+		return list("list", showAll(x.Elems))
 	case *App:
 		return "(app " + Show(x.Fn) + " " + Show(x.Arg) + ")"
 	case *If:
 		return "(if " + Show(x.Cond) + " " + Show(x.Then) + " " + Show(x.Else) + ")"
 	case *Fn:
-		pats := ""
-		for i, pat := range x.Pats {
-			if i > 0 {
-				pats += " "
-			}
-			pats += Show(pat)
+		arms := make([]string, len(x.Arms))
+		for i, a := range x.Arms {
+			arms[i] = "(" + Show(a.Pat) + " " + Show(a.Body) + ")"
 		}
-		return "(fn " + pats + " => " + Show(x.Body) + ")"
+		return list("fn", arms)
 	case *Let:
-		decs := ""
-		for i, d := range x.Decs {
-			if i > 0 {
-				decs += " "
-			}
-			switch v := d.(type) {
-			case *ValDec:
-				pat := Show(v.Pat)
-				if pat == "_" {
-					decs += Show(v.Expr)
-				} else {
-					decs += "(" + pat + " " + Show(v.Expr) + ")"
-				}
-			default:
-				decs += Show(d)
-			}
-		}
-		body := ""
-		for i, e := range x.Body {
-			if i > 0 {
-				body += " "
-			}
-			body += Show(e)
-		}
-		return "(let " + decs + " " + body + ")"
+		return "(let (" + strings.Join(showAll(x.Decs), " ") + ") " + strings.Join(showAll(x.Body), " ") + ")"
 	case *Seq:
-		exprs := ""
-		for i, e := range x.Exprs {
-			if i > 0 {
-				exprs += " "
-			}
-			exprs += Show(e)
-		}
-		return "(seq " + exprs + ")"
+		return list("seq", showAll(x.Exprs))
 	case *AndAlso:
 		return "(andalso " + Show(x.L) + " " + Show(x.R) + ")"
 	case *OrElse:
 		return "(orelse " + Show(x.L) + " " + Show(x.R) + ")"
-	case *PWild:
-		return "_"
-	case *PVar:
-		return ShowVar(x.Name)
-	case *PTuple:
-		if len(x.Elems) == 0 {
-			return "()"
-		}
-		s := "(tuple "
-		for i, p := range x.Elems {
-			if i > 0 {
-				s += " "
-			}
-			s += Show(p)
-		}
-		return s + ")"
 	case *ValDec:
 		return "(val " + Show(x.Pat) + " " + Show(x.Expr) + ")"
 	case *FunDec:
-		clauses := ""
+		clauses := make([]string, len(x.Clauses))
 		for i, c := range x.Clauses {
-			if i > 0 {
-				clauses += " "
-			}
-			pats := ""
-			for j, p := range c.Pats {
-				if j > 0 {
-					pats += " "
-				}
-				pats += Show(p)
-			}
-			clauses += "(" + pats + " " + Show(c.Body) + ")"
+			clauses[i] = "((" + strings.Join(showAll(c.Pats), " ") + ") " + Show(c.Body) + ")"
 		}
-		return "(fun " + x.Name + " (" + clauses + "))"
-	default:
-		return "<?>"
+		return "(fun " + x.Name + " " + strings.Join(clauses, " ") + ")"
 	}
+	return "<?>"
 }
 
-func ShowInt(v int64) string {
-	if v < 0 {
-		return "-" + ShowInt(-v)
+func showAll[T any](xs []T) []string {
+	out := make([]string, len(xs))
+	for i, x := range xs {
+		out[i] = Show(x)
 	}
-	s := []byte{}
-	for v > 0 {
-		s = append(s, byte('0'+v%10))
-		v /= 10
-	}
-	if len(s) == 0 {
-		return "0"
-	}
-	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
-		s[i], s[j] = s[j], s[i]
-	}
-	return string(s)
+	return out
 }
 
-func ShowStr(s string) string {
-	r := []byte{}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch c {
-		case '"':
-			r = append(r, '\\')
-			fallthrough
-		case '\\':
-			r = append(r, '\\')
-		default:
-			r = append(r, c)
-		}
+func tuple(elems []string) string {
+	if len(elems) == 0 {
+		return "()"
 	}
-	return "\"" + string(r) + "\""
+	return list("tuple", elems)
 }
 
-func ShowVar(name string) string {
-	return name
-}
-
-func ShowCon(name string) string {
-	return name
+func list(head string, elems []string) string {
+	if len(elems) == 0 {
+		return "(" + head + ")"
+	}
+	return "(" + head + " " + strings.Join(elems, " ") + ")"
 }

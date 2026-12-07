@@ -126,3 +126,57 @@ func TestForms(t *testing.T) {
 		}
 	})
 }
+
+func TestDecs(t *testing.T) {
+	tests := []struct {
+		src  string
+		want []string
+	}{
+		{"val x = 10;", []string{"(val x 10)"}},
+		{"1 + 2;", []string{"(val it (app + (tuple 1 2)))"}},
+		{"fun add a b = a + b;", []string{"(fun add ((a b) (app + (tuple a b))))"}},
+		{"val (a, b) = (1, 2); a;", []string{"(val (tuple a b) (tuple 1 2))", "(val it a)"}},
+		{"fun f () = 1;", []string{"(fun f ((()) 1))"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.src, func(t *testing.T) {
+			decs, err := Parse(tc.src)
+			if err != nil {
+				t.Fatalf("Parse(%q): %v", tc.src, err)
+			}
+			if len(decs) != len(tc.want) {
+				t.Fatalf("got %d declarations, want %d", len(decs), len(tc.want))
+			}
+			for i, d := range decs {
+				if got := ast.Show(d); got != tc.want[i] {
+					t.Errorf("declaration %d = %s, want %s", i, got, tc.want[i])
+				}
+			}
+		})
+	}
+
+	expr, err := ParseExpr("let val y = 5 val z = 6 in y * z end")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ast.Show(expr), "(let ((val y 5) (val z 6)) (app * (tuple y z)))"; got != want {
+		t.Errorf("let = %s, want %s", got, want)
+	}
+	expr, err = ParseExpr("let val a = 1; val b = 2 in a; b end")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ast.Show(expr), "(let ((val a 1) (val b 2)) a b)"; got != want {
+		t.Errorf("let = %s, want %s", got, want)
+	}
+
+	for _, src := range []string{"val x = 1", "datatype t = A;", "exception E;", "fun f = 1;"} {
+		_, err := Parse(src)
+		if err == nil {
+			t.Errorf("Parse(%q) should fail", src)
+		}
+	}
+	if _, err := Parse("datatype t = A;"); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Errorf("datatype error = %v, want 'not supported'", err)
+	}
+}

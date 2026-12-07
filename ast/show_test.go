@@ -91,7 +91,7 @@ func TestShow(t *testing.T) {
 		{
 			name: "Let",
 			n:    &Let{Decs: []Dec{&ValDec{Pat: &PVar{Name: "x"}, Expr: &IntLit{Value: 1}}}, Body: []Expr{&IntLit{Value: 2}}},
-			want: "(let (x 1) 2)",
+			want: "(let ((val x 1)) 2)",
 		},
 		{
 			name: "Seq",
@@ -141,15 +141,15 @@ func TestShow(t *testing.T) {
 		{
 			name: "FunDec",
 			n:    &FunDec{Name: "f", Clauses: []Clause{{Pats: []Pat{&PVar{Name: "x"}}, Body: &Var{Name: "x"}}}},
-			want: "(fun f ((x x)))",
+			want: "(fun f ((x) x))",
 		},
 		{
 			name: "FunDec multiple clauses",
-			n:    &FunDec{Name: "f", Clauses: []Clause{
+			n: &FunDec{Name: "f", Clauses: []Clause{
 				{Pats: []Pat{&PVar{Name: "x"}}, Body: &IntLit{Value: 1}},
 				{Pats: []Pat{&PWild{Node: Node{}}}, Body: &IntLit{Value: 2}},
 			}},
-			want: "(fun f ((x 1) (_ 2)))",
+			want: "(fun f ((x) 1) ((_) 2))",
 		},
 	}
 

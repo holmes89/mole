@@ -1,0 +1,32 @@
+datatype shape = Circle of int | Rect of int * int
+val area = fn : shape -> int
+val it = 15 : int
+val it = 12 : int
+val it = Circle 2 : shape
+val it = [Circle 1,Rect (2,3)] : shape list
+datatype 'a tree = Leaf | Node of 'a tree * 'a * 'a tree
+val insert = fn : int * int tree -> int tree
+val toList = fn : 'a tree -> 'a list
+val it = [1,2,5,8] : int list
+val it = Node (Leaf,1,Leaf) : int tree
+val sum = fn : int list -> int
+val it = 10 : int
+val fib = fn : int -> int
+val it = 6765 : int
+val it = 4 : int
+val first = fn : 'a list -> 'a option
+val it = SOME "a" : string option
+val it = SOME (SOME ~1) : int option option
+val p = 1 : int
+val q = 2 : int
+val h = 7 : int
+val t = [8,9] : int list
+val swap = fn : 'a * 'b -> 'b * 'a
+val it = "nonempty" : string
+val zero = fn : int -> string
+uncaught exception Match
+uncaught exception Bind
+Error:
+Error:
+Error:
+Error:
