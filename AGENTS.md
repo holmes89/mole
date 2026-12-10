@@ -11,6 +11,8 @@ An interactive REPL for a small subset of Standard ML, written in Go. Pipeline: 
 
 Run `make vet` and the task's own check before reporting done. Always pass `-timeout` to `go test`.
 
+Browser REPL package (`web/`, `@holmes89/mole-repl`): `cd web && npm ci && npm test && npm run typecheck`; `npm run sync-wasm && npm run build` to build it. Releases are `repl-v*` tags (see README).
+
 ## Layout
 
 Module path: `github.com/holmes89/mole`.
@@ -27,6 +29,8 @@ Module path: `github.com/holmes89/mole`.
 - `interp/`: public API used by the CLI and the golden tests
 - `tests/golden/`: acceptance files. Never edit them.
 - `main.go`: CLI
+- `cmd/wasm/`: WebAssembly host session (`moleHostEval`)
+- `web/`: the `@holmes89/mole-repl` browser REPL package
 
 ## Conventions
 
