@@ -1,0 +1,68 @@
+name: Publish @holmes89/mole-repl
+
+# Release flow, triggered by a repl-v* tag (the prefix keeps browser-package
+# releases apart from interpreter versions):
+#
+#   cd web && npm version --no-git-tag-version patch   # bump package.json
+#   (commit through a PR, merge, then on main:)
+#   git tag repl-vX.Y.Z && git push origin repl-vX.Y.Z
+#
+# The npm package goes to GitHub Packages with this run's GITHUB_TOKEN:
+# a package first published from this repo's workflow is linked to the repo,
+# so the token keeps write access for later versions.
+on:
+  push:
+    tags:
+      - 'repl-v*'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://npm.pkg.github.com
+          scope: '@holmes89'
+
+      - name: Go vet and tests
+        run: |
+          go vet ./...
+          timeout 300 go test ./... -timeout 240s
+
+      - name: Build wasm
+        run: make wasm
+
+      - name: Web tests + build
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          mkdir -p public
+          cp ../bin/mole.wasm ../bin/wasm_exec.js public/
+          npm run build
+
+      - name: Check tag matches package version
+        working-directory: web
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          TAG_VERSION="${GITHUB_REF_NAME#repl-v}"
+          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
+            echo "package.json version ($PKG_VERSION) != tag ($TAG_VERSION)" >&2
+            exit 1
+          fi
+
+      - name: Publish npm package
+        working-directory: web
+        run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

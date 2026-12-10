@@ -1,0 +1,15 @@
+/* Container styles for the MoleRepl component. The terminal itself is
+   xterm.js: its stylesheet is prepended to this file at build time.
+   The REPL fills its parent, so size the parent (height, resize). */
+.mole-repl {
+  background: #101418;
+  border-radius: 8px;
+  padding: 0.75rem;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 18rem;
+}
+
+.mole-repl .xterm {
+  height: 100%;
+}
